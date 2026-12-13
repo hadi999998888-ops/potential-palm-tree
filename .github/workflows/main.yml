@@ -1,0 +1,66 @@
+                Where-Object { Test-Path (Join-Path $_.DirectoryName "requirements.txt") } |
+                Select-Object -First 1
+              if ($main) {
+                New-Item -ItemType Directory -Path "app" -Force | Out-Null
+                Copy-Item "$($main.DirectoryName)\\*" "app\\" -Recurse -Force
+                $found = $true
+                Write-Host "Using project archive: $($archive.Name)"
+                break
+              }
+            } catch {
+              Write-Host "Skipping $($archive.Name)"
+            }
+          }
+          if (-not $found) { throw "No ZIP containing main.py and requirements.txt was found." }
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r app/requirements.txt
+          pip install pyinstaller
+
+      - name: Build Windows application
+        working-directory: app
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name DimXHub main.py
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Create installer script
+        shell: pwsh
+        run: |
+          @'
+          [Setup]
+          AppId={{C7F93876-2872-4D47-91BF-753F2B8832A1}
+          AppName=DimX Hub
+          AppVersion=2.0.0
+          AppPublisher=DimX Hub
+          DefaultDirName={autopf}\DimX Hub
+          DefaultGroupName=DimX Hub
+          OutputDir=installer
+          OutputBaseFilename=DimX-Hub-Setup
+          Compression=lzma2
+          SolidCompression=yes
+          WizardStyle=modern
+          UninstallDisplayIcon={app}\DimXHub.exe
+
+          [Files]
+          Source: "app\dist\DimXHub.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+          [Icons]
+          Name: "{group}\DimX Hub"; Filename: "{app}\DimXHub.exe"
+          Name: "{autodesktop}\DimX Hub"; Filename: "{app}\DimXHub.exe"
+
+          [Run]
+          Filename: "{app}\DimXHub.exe"; Description: "Launch DimX Hub"; Flags: postinstall nowait skipifsilent
+          '@ | Set-Content setup.iss -Encoding UTF8
+          New-Item -ItemType Directory -Force installer | Out-Null
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: DIMX-HUB-PREMIUM-INSTALLER
+          path: installer/DimX-Hub-Setup.exe
