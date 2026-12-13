@@ -1,23 +1,74 @@
+            }
+          }
+
+          if (-not $found) {
+            throw 'The uploaded ZIP must contain main.py and requirements.txt in the same folder.'
+          }
+
+          if (!(Test-Path 'app/main.py') -or !(Test-Path 'app/requirements.txt')) {
+            throw 'The project files were not copied correctly.'
+          }
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
           python -m pip install --upgrade pip
-          pip install -r app/requirements.txt
-          pip install pyinstaller
+          python -m pip install -r app/requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Check Python source
+        run: python -m compileall -q app
 
       - name: Build DimX Hub executable
         working-directory: app
+        shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name DimXHub --collect-submodules pynput main.py
+          python -m PyInstaller `
+            --noconfirm `
+            --clean `
+            --onefile `
+            --windowed `
+            --name DimXHub `
+            --collect-all PySide6 `
+            --collect-all shiboken6 `
+            --collect-submodules pynput `
+            main.py
+
+          if (!(Test-Path 'dist/DimXHub.exe')) {
+            throw 'PyInstaller did not create dist/DimXHub.exe.'
+          }
 
       - name: Install Inno Setup
-        run: choco install innosetup --yes --no-progress
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
 
-      - name: Create Windows installer script
+          $candidates = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          )
+
+          $compiler = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (-not $compiler) {
+            $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($command) { $compiler = $command.Source }
+          }
+
+          if (-not $compiler) {
+            throw 'Inno Setup compiler (ISCC.exe) was not found after installation.'
+          }
+
+          "ISCC_PATH=$compiler" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Create installer script
         shell: pwsh
         run: |
           @'
           [Setup]
           AppId={{C7F93876-2872-4D47-91BF-753F2B8832A1}
           AppName=DimX Hub
-          AppVersion=2.0.0
+          AppVersion=2.1.0
           AppPublisher=DimX Hub
           DefaultDirName={autopf}\DimX Hub
           DefaultGroupName=DimX Hub
@@ -40,9 +91,14 @@
           '@ | Set-Content -Path setup.iss -Encoding UTF8
 
           New-Item -ItemType Directory -Path installer -Force | Out-Null
-          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' setup.iss
+          & $env:ISCC_PATH setup.iss
+
           if ($LASTEXITCODE -ne 0) {
-            throw 'Inno Setup failed to create the installer.'
+            throw 'Inno Setup failed to create DimX-Hub-Setup.exe.'
+          }
+
+          if (!(Test-Path 'installer/DimX-Hub-Setup.exe')) {
+            throw 'The Windows installer file was not created.'
           }
 
       - name: Upload Windows installer
@@ -51,3 +107,12 @@
           name: DIMX-HUB-WINDOWS-INSTALLER
           path: installer/DimX-Hub-Setup.exe
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload portable executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: DIMX-HUB-PORTABLE-EXE
+          path: app/dist/DimXHub.exe
+          if-no-files-found: error
+          retention-days: 14
